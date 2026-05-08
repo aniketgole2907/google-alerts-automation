@@ -1,0 +1,41 @@
+name: Daily Google Alerts Excel Export
+
+on:
+  schedule:
+    # Runs daily at 8:00 AM India time
+    # GitHub uses UTC, so 8:00 AM IST = 2:30 AM UTC
+    - cron: "30 2 * * *"
+
+  # This gives you a manual Run button
+  workflow_dispatch:
+
+jobs:
+  export-alerts:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Get repository files
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install required Python packages
+        run: pip install -r requirements.txt
+
+      - name: Run Google Alerts script
+        run: |
+          python google_alerts_no_delay_v3.py \
+            --feeds google_alerts_urls.txt \
+            --outdir output \
+            --days-ago 1 \
+            --workers 5 \
+            --include-feed-title
+
+      - name: Save Excel file for download
+        uses: actions/upload-artifact@v4
+        with:
+          name: google-alerts-excel
+          path: output/*.xlsx

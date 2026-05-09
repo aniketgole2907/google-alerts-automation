@@ -4,7 +4,7 @@ on:
   schedule:
     # Runs daily at 8:00 AM India time
     # GitHub uses UTC, so 8:00 AM IST = 2:30 AM UTC
-    - cron: "30 2 * * *"
+    - cron: "37 2 * * *"
 
   # This gives you a manual Run button
   workflow_dispatch:

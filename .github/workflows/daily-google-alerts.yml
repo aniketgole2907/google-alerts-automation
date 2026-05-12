@@ -2,11 +2,10 @@ name: Daily Google Alerts Excel Export
 
 on:
   schedule:
-    # Runs daily at 8:00 AM India time
-    # GitHub uses UTC, so 8:00 AM IST = 2:30 AM UTC
+    # Runs daily around 8:07 AM India time
+    # GitHub uses UTC, so 8:07 AM IST = 2:37 AM UTC
     - cron: "37 2 * * *"
 
-  # This gives you a manual Run button
   workflow_dispatch:
 
 jobs:
@@ -27,12 +26,73 @@ jobs:
 
       - name: Run Google Alerts script
         run: |
+          TODAY=$(TZ=Asia/Kolkata date +%F)
+
           python google_alerts_no_delay_v3.py \
             --feeds google_alerts_urls.txt \
             --outdir output \
-            --days-ago 1 \
+            --since "$TODAY" \
+            --until "$TODAY" \
             --workers 5 \
             --include-feed-title
+
+      - name: Email Excel file
+        env:
+          EMAIL_USERNAME: ${{ secrets.EMAIL_USERNAME }}
+          EMAIL_PASSWORD: ${{ secrets.EMAIL_PASSWORD }}
+          EMAIL_TO: ${{ secrets.EMAIL_TO }}
+        run: |
+          python - <<'PY'
+          import os
+          import smtplib
+          from pathlib import Path
+          from email.message import EmailMessage
+          from datetime import datetime
+          from zoneinfo import ZoneInfo
+
+          output_dir = Path("output")
+          excel_files = sorted(output_dir.glob("*.xlsx"))
+
+          if not excel_files:
+              raise SystemExit("No Excel file found in output folder.")
+
+          excel_file = excel_files[-1]
+          today = datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%Y-%m-%d")
+
+          sender = os.environ["EMAIL_USERNAME"]
+          password = os.environ["EMAIL_PASSWORD"]
+          recipient = os.environ["EMAIL_TO"]
+
+          msg = EmailMessage()
+          msg["Subject"] = f"Google Alerts Excel Report - {today}"
+          msg["From"] = sender
+          msg["To"] = recipient
+          msg.set_content(
+              f"""Hi,
+
+          Your Google Alerts Excel report for {today} is attached.
+
+          File: {excel_file.name}
+
+          Regards,
+          GitHub Actions
+          """
+          )
+
+          with excel_file.open("rb") as f:
+              msg.add_attachment(
+                  f.read(),
+                  maintype="application",
+                  subtype="vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                  filename=excel_file.name,
+              )
+
+          with smtplib.SMTP_SSL("smtp.gmail.com", 465) as smtp:
+              smtp.login(sender, password)
+              smtp.send_message(msg)
+
+          print(f"Email sent to {recipient} with attachment {excel_file.name}")
+          PY
 
       - name: Save Excel file for download
         uses: actions/upload-artifact@v4

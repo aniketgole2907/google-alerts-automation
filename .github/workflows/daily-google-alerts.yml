@@ -26,13 +26,13 @@ jobs:
 
       - name: Run Google Alerts script
         run: |
-          TODAY=$(TZ=Asia/Kolkata date +%F)
+          YESTERDAY=$(TZ=Asia/Kolkata date -d "yesterday" +%F)
 
           python google_alerts_no_delay_v3.py \
             --feeds google_alerts_urls.txt \
             --outdir output \
-            --since "$TODAY" \
-            --until "$TODAY" \
+            --since "$YESTERDAY" \
+            --until "$YESTERDAY" \
             --workers 5 \
             --include-feed-title
 
@@ -47,7 +47,7 @@ jobs:
           import smtplib
           from pathlib import Path
           from email.message import EmailMessage
-          from datetime import datetime
+          from datetime import datetime, timedelta
           from zoneinfo import ZoneInfo
 
           output_dir = Path("output")
@@ -57,20 +57,22 @@ jobs:
               raise SystemExit("No Excel file found in output folder.")
 
           excel_file = excel_files[-1]
-          today = datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%Y-%m-%d")
+          report_date = (
+              datetime.now(ZoneInfo("Asia/Kolkata")) - timedelta(days=1)
+          ).strftime("%Y-%m-%d")
 
           sender = os.environ["EMAIL_USERNAME"]
           password = os.environ["EMAIL_PASSWORD"]
           recipient = os.environ["EMAIL_TO"]
 
           msg = EmailMessage()
-          msg["Subject"] = f"Google Alerts Excel Report - {today}"
+          msg["Subject"] = f"Google Alerts Excel Report - {report_date}"
           msg["From"] = sender
           msg["To"] = recipient
           msg.set_content(
               f"""Hi,
 
-          Your Google Alerts Excel report for {today} is attached.
+          Your Google Alerts Excel report for {report_date} is attached.
 
           File: {excel_file.name}
 

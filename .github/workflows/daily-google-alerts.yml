@@ -4,7 +4,7 @@ on:
   schedule:
     # Runs daily around 8:07 AM India time
     # GitHub uses UTC, so 8:07 AM IST = 2:37 AM UTC
-    - cron: "37 00 * * *"
+    - cron: "32 23 * * *"
 
   workflow_dispatch:
 

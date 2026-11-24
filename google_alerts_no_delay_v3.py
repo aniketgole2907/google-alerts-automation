@@ -28,6 +28,8 @@ from openpyxl.styles import Font, Alignment
 from openpyxl.utils import get_column_letter
 from urllib.parse import urlparse, parse_qs, urlsplit, urlunsplit, parse_qsl, urlencode
 import email.utils as eut
+import socket
+socket.setdefaulttimeout(30)
 
 
 BLOCKED_DOMAINS = {

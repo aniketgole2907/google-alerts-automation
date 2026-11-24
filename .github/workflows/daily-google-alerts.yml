@@ -2,15 +2,17 @@ name: Daily Google Alerts Excel Export
 
 on:
   schedule:
-    # Runs daily around 8:07 AM India time
-    # GitHub uses UTC, so 8:07 AM IST = 2:37 AM UTC
-    - cron: "32 23 * * *"
+    # Runs daily at 12:47 AM IST (19:17 UTC on the previous day).
+    - cron: "17 19 * * *"
 
   workflow_dispatch:
 
 jobs:
   export-alerts:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      TZ: Asia/Kolkata
 
     steps:
       - name: Get repository files
@@ -20,23 +22,29 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+          cache: "pip"
 
       - name: Install required Python packages
         run: pip install -r requirements.txt
 
-      - name: Run Google Alerts script
+      - name: Set report date
         run: |
-          YESTERDAY=$(TZ=Asia/Kolkata date -d "yesterday" +%F)
+          echo "REPORT_DATE=$(date -d yesterday +%F)" >> "$GITHUB_ENV"
+          echo "Workflow started at $(date -Iseconds)"
 
+      - name: Run Google Alerts script
+        timeout-minutes: 30
+        run: |
           python google_alerts_no_delay_v3.py \
             --feeds google_alerts_urls.txt \
-            --outdir output \
-            --since "$YESTERDAY" \
-            --until "$YESTERDAY" \
+            --outfile "output/google_alerts_${REPORT_DATE}.xlsx" \
+            --since "$REPORT_DATE" \
+            --until "$REPORT_DATE" \
             --workers 5 \
             --include-feed-title
 
       - name: Email Excel file
+        timeout-minutes: 5
         env:
           EMAIL_USERNAME: ${{ secrets.EMAIL_USERNAME }}
           EMAIL_PASSWORD: ${{ secrets.EMAIL_PASSWORD }}
@@ -47,19 +55,13 @@ jobs:
           import smtplib
           from pathlib import Path
           from email.message import EmailMessage
-          from datetime import datetime, timedelta
+          from datetime import datetime
           from zoneinfo import ZoneInfo
 
-          output_dir = Path("output")
-          excel_files = sorted(output_dir.glob("*.xlsx"))
-
-          if not excel_files:
-              raise SystemExit("No Excel file found in output folder.")
-
-          excel_file = excel_files[-1]
-          report_date = (
-              datetime.now(ZoneInfo("Asia/Kolkata")) - timedelta(days=1)
-          ).strftime("%Y-%m-%d")
+          report_date = os.environ["REPORT_DATE"]
+          excel_file = Path(f"output/google_alerts_{report_date}.xlsx")
+          if not excel_file.is_file():
+              raise SystemExit("No Excel file found for the report date.")
 
           sender = os.environ["EMAIL_USERNAME"]
           password = os.environ["EMAIL_PASSWORD"]
@@ -89,14 +91,15 @@ jobs:
                   filename=excel_file.name,
               )
 
-          with smtplib.SMTP_SSL("smtp.gmail.com", 465) as smtp:
+          with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=60) as smtp:
               smtp.login(sender, password)
               smtp.send_message(msg)
 
-          print(f"Email sent to {recipient} with attachment {excel_file.name}")
+          print(f"Email sent at {datetime.now(ZoneInfo('Asia/Kolkata')).isoformat()} with attachment {excel_file.name}")
           PY
 
       - name: Save Excel file for download
+        if: ${{ always() }}
         uses: actions/upload-artifact@v4
         with:
           name: google-alerts-excel

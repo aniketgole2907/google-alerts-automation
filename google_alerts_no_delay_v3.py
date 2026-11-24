@@ -22,7 +22,8 @@ import re
 import feedparser
 import pandas as pd
 from bs4 import BeautifulSoup
-from datetime import datetime, timedelta, date
+from datetime import datetime, timedelta, date, timezone
+from zoneinfo import ZoneInfo
 from openpyxl import load_workbook
 from openpyxl.styles import Font, Alignment
 from openpyxl.utils import get_column_letter
@@ -131,29 +132,30 @@ def unique_key(entry: Dict[str, str]) -> str:
 
 
 def parsed_entry_date(entry) -> Optional[date]:
+    ist = ZoneInfo("Asia/Kolkata")
     for k in ("published_parsed", "updated_parsed"):
         t = entry.get(k)
         if t:
             try:
-                return datetime(*t[:6]).date()
-            except Exception:
+                return datetime(*t[:6], tzinfo=timezone.utc).astimezone(ist).date()
+            except (ValueError, TypeError, OverflowError):
                 pass
+
     s = entry.get("published") or entry.get("updated") or ""
     if s:
+        for parser in (eut.parsedate_to_datetime,
+                       lambda value: datetime.fromisoformat(value.replace("Z", "+00:00"))):
+            try:
+                dt = parser(s)
+                if dt.tzinfo is None:
+                    return dt.date()
+                return dt.astimezone(ist).date()
+            except (ValueError, TypeError, OverflowError, AttributeError):
+                pass
         try:
-            dt = eut.parsedate_to_datetime(s)
-            return dt.date()
-        except Exception:
+            return date.fromisoformat(s.split()[0])
+        except (ValueError, IndexError):
             pass
-        try:
-            dt = datetime.fromisoformat(s[:19])
-            return dt.date()
-        except Exception:
-            pass
-        try:
-            return datetime.strptime(s.split()[0], "%Y-%m-%d").date()
-        except Exception:
-            return None
     return None
 
 
@@ -321,7 +323,7 @@ def main():
     until_date: Optional[date] = None
 
     if args.days_ago is not None:
-        target = (datetime.now().date() - timedelta(days=args.days_ago))
+        target = (datetime.now(ZoneInfo("Asia/Kolkata")).date() - timedelta(days=args.days_ago))
         since_date = target
         until_date = target
     else:

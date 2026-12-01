@@ -2,10 +2,21 @@ name: Daily Google Alerts Excel Export
 
 on:
   schedule:
-    # Runs daily at 12:47 AM IST (19:17 UTC on the previous day).
-    - cron: "17 19 * * *"
+    # Primary at 00:47 IST, hourly backups through 07:47 IST.
+    - cron: "17 0-2,19-23 * * *"
+    # Final backup at 08:17 IST.
+    - cron: "47 2 * * *"
 
   workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+# Serialize scheduled/manual runs so they cannot both send the same report.
+concurrency:
+  group: google-alerts-daily-export
+  cancel-in-progress: false
 
 jobs:
   export-alerts:
@@ -15,24 +26,44 @@ jobs:
       TZ: Asia/Kolkata
 
     steps:
+      - name: Set report date
+        run: |
+          echo "REPORT_DATE=$(date -d yesterday +%F)" >> "$GITHUB_ENV"
+          echo "Workflow started at $(date -Iseconds)"
+
+      - name: Check whether report was already emailed
+        id: delivery
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          marker="google-alerts-sent-${REPORT_DATE}"
+          found="$(gh api --method GET --paginate "repos/${GITHUB_REPOSITORY}/actions/artifacts" -f name="$marker" -f per_page=100 --jq '.artifacts[] | select(.expired == false) | .name')"
+          if [[ -n "$found" ]]; then
+            echo "Report ${REPORT_DATE} has already been emailed. Skipping."
+            echo "send=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "No delivery record for ${REPORT_DATE}. Proceeding."
+            echo "send=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Get repository files
+        if: steps.delivery.outputs.send == 'true'
         uses: actions/checkout@v4
 
       - name: Set up Python
+        if: steps.delivery.outputs.send == 'true'
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
           cache: "pip"
 
       - name: Install required Python packages
+        if: steps.delivery.outputs.send == 'true'
         run: pip install -r requirements.txt
 
-      - name: Set report date
-        run: |
-          echo "REPORT_DATE=$(date -d yesterday +%F)" >> "$GITHUB_ENV"
-          echo "Workflow started at $(date -Iseconds)"
-
       - name: Run Google Alerts script
+        if: steps.delivery.outputs.send == 'true'
         timeout-minutes: 30
         run: |
           python google_alerts_no_delay_v3.py \
@@ -44,6 +75,7 @@ jobs:
             --include-feed-title
 
       - name: Email Excel file
+        if: steps.delivery.outputs.send == 'true'
         timeout-minutes: 5
         env:
           EMAIL_USERNAME: ${{ secrets.EMAIL_USERNAME }}
@@ -93,14 +125,32 @@ jobs:
 
           with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=60) as smtp:
               smtp.login(sender, password)
-              smtp.send_message(msg)
+              refused = smtp.send_message(msg)
+              if refused:
+                  raise RuntimeError("SMTP refused one or more recipients.")
 
           print(f"Email sent at {datetime.now(ZoneInfo('Asia/Kolkata')).isoformat()} with attachment {excel_file.name}")
           PY
 
+      # Record successful SMTP submission before any other optional step.
+      - name: Create delivery record
+        if: steps.delivery.outputs.send == 'true'
+        run: |
+          printf 'Report %s emailed at %s\n' "$REPORT_DATE" "$(date -Iseconds)" > "delivery-${REPORT_DATE}.txt"
+
+      - name: Save delivery record
+        if: steps.delivery.outputs.send == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: google-alerts-sent-${{ env.REPORT_DATE }}
+          path: delivery-${{ env.REPORT_DATE }}.txt
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Save Excel file for download
-        if: ${{ always() }}
+        if: ${{ always() && steps.delivery.outputs.send == 'true' }}
         uses: actions/upload-artifact@v4
         with:
           name: google-alerts-excel
           path: output/*.xlsx
+          if-no-files-found: ignore

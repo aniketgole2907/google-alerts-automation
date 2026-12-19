@@ -2,11 +2,11 @@ name: Daily Google Alerts Excel Export
 
 on:
   schedule:
-    # UTC: 06:47, 07:47, 08:47 and 09:47 IST.
+    # Runs at 06:47, 07:47, 08:47 and 09:47 IST.
     - cron: '17 1-4 * * *'
     # Extra backup at 08:17 IST.
     - cron: '47 2 * * *'
-    # Final fallback at 10:17 IST (send even if feeds are incomplete).
+    # Extra backup at 10:17 IST.
     - cron: '47 4 * * *'
   workflow_dispatch:
     inputs:
@@ -122,25 +122,27 @@ jobs:
           path = Path(f"output/google_alerts_{os.environ['REPORT_DATE']}.xlsx")
           if not path.is_file():
               raise SystemExit('Excel report not generated.')
+
           wb = load_workbook(path, read_only=True, data_only=True)
           try:
               metrics = dict(wb['Run summary'].iter_rows(min_row=2, max_col=2, values_only=True))
               status = metrics.get('Status')
+
               if status not in ('OK', 'PARTIAL', 'FAILED'):
                   raise SystemExit('Missing or invalid feed health status.')
+
               count = int(metrics['New articles'])
               failed = int(metrics['Failed feeds'])
               warnings = int(metrics['Warning feeds'])
           finally:
               wb.close()
+
           with open(os.environ['GITHUB_ENV'], 'a') as f:
               f.write(f'FEED_STATUS={status}\nARTICLE_COUNT={count}\nFAILED_FEEDS={failed}\nWARNING_FEEDS={warnings}\n')
+
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as f:
               f.write(f'Report {os.environ["REPORT_DATE"]}: {status}; {count} articles; {failed} failed feeds; {warnings} warnings.\n')
-          final_attempt = os.environ.get('SCHEDULE') == '47 4 * * *'
-          manual = os.environ.get('EVENT_NAME') == 'workflow_dispatch'
-          if status != 'OK' and not (final_attempt or manual):
-              raise SystemExit('Incomplete feed collection: email deferred to the next scheduled backup.')
+
           if status != 'OK':
               print('::warning::Sending an incomplete report; check the Feed health sheet.')
           PY
@@ -165,31 +167,44 @@ jobs:
 
           report_date = os.environ['REPORT_DATE']
           excel_file = Path(f'output/google_alerts_{report_date}.xlsx')
+
           sender = os.environ['EMAIL_USERNAME'].strip()
           password = os.environ['EMAIL_PASSWORD'].replace(' ', '')
           recipients = [x.strip() for x in os.environ['EMAIL_TO'].split(',') if x.strip()]
+
           if not sender or not password or not recipients:
               raise SystemExit('Missing EMAIL_USERNAME, EMAIL_PASSWORD or EMAIL_TO secret.')
+
           status = os.environ['FEED_STATUS']
           prefix = '' if status == 'OK' else f'[{status}] '
+
           msg = EmailMessage()
           msg['Subject'] = f'{prefix}Google Alerts Excel Report - {report_date}'
           msg['From'] = sender
           msg['To'] = ', '.join(recipients)
+
           msg.set_content(
               f'Hi,\n\nYour Google Alerts report for {report_date} is attached.\n\n'
               f'Articles: {os.environ["ARTICLE_COUNT"]}\n'
-              f'Feed status: {status}\nFailed feeds: {os.environ["FAILED_FEEDS"]}\n'
+              f'Feed status: {status}\n'
+              f'Failed feeds: {os.environ["FAILED_FEEDS"]}\n'
               f'Feed warnings: {os.environ["WARNING_FEEDS"]}\n\n'
               'See the Feed health sheet for details. RSS timestamps are alert dates, not verified publisher dates.\n\nRegards,\nGitHub Actions\n'
           )
-          msg.add_attachment(excel_file.read_bytes(), maintype='application',
-                             subtype='vnd.openxmlformats-officedocument.spreadsheetml.sheet', filename=excel_file.name)
+
+          msg.add_attachment(
+              excel_file.read_bytes(),
+              maintype='application',
+              subtype='vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+              filename=excel_file.name
+          )
+
           with smtplib.SMTP_SSL('smtp.gmail.com', 465, timeout=60, context=ssl.create_default_context()) as smtp:
               smtp.login(sender, password)
               refused = smtp.send_message(msg)
               if refused:
                   raise RuntimeError('SMTP refused one or more recipients; partial delivery is possible.')
+
           print(f'Email accepted by SMTP at {datetime.now(ZoneInfo("Asia/Kolkata")).isoformat()}')
           PY
 
